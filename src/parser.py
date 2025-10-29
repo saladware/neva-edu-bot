@@ -74,9 +74,8 @@ def _uncloak_emails(tree: HtmlElement) -> None:
 
 def parse_posts() -> list[NewsPost]:
     posts = list[NewsPost]()
-    root = fromstring(
-        httpx.get(NEWS_URL, timeout=GET_PAGE_TIMEOUT_S, follow_redirects=True).content
-    )
+    page = httpx.get(NEWS_URL, timeout=GET_PAGE_TIMEOUT_S, follow_redirects=True)
+    root = fromstring(page.content)
     root.make_links_absolute(BASE_URL)
     for news_div in root.xpath("//div[contains(@class, 'news-item')]"):
         post = NewsPost(

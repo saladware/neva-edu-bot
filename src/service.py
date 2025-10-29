@@ -1,10 +1,11 @@
 import mimetypes
+import re
 from collections import deque
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import sleep
-from typing import IO, TYPE_CHECKING, Final
+from typing import IO, TYPE_CHECKING
 
 import httpx
 from loguru import logger
@@ -18,23 +19,40 @@ if TYPE_CHECKING:
         Telegram,
     )
 
-SEND_POST_DELAY_S: Final[float] = 0.2
+SEND_POST_DELAY_S = 0.2
 
 
-def _ensure_ext_head(url: str) -> str | None:
-    with httpx.Client(timeout=10) as client:
-        res = client.head(url, follow_redirects=True)
-        ct = res.headers.get("content-type")
-        if ct:
-            ext = mimetypes.guess_extension(ct.split(";")[0].strip())
-            return ext or None
+def infer_file_extension(url: str) -> str | None:
+    res = httpx.head(url, timeout=10, follow_redirects=True)
+    content_disposition = res.headers.get("content-disposition")
+    if content_disposition is not None:
+        match = re.search(r'filename="([^"]+)"', content_disposition)
+        if match:
+            filename = match.group(1)
+            ext = Path(filename).suffix
+            if ext:
+                logger.debug("ext from disposition {} {}", ext, url)
+                return ext
+            logger.warning("Found filename without ext {} {}", filename, url)
+        logger.warning(
+            "Found wrong content-disposition header ({}) URL: {}",
+            content_disposition,
+            url,
+        )
+    content_type = res.headers.get("content-type")
+    if content_type:
+        ext = mimetypes.guess_extension(content_type.split(";")[0].strip())
+        if ext:
+            logger.debug("ext from content_type {} {}", ext, url)
+            return ext
+    logger.error("ext was not inferred for URL {}", url)
     return None
 
 
 def _filename_with_ext(name: str, url: str) -> str:
     if Path(name).suffix:
         return name
-    ext = _ensure_ext_head(url) or ""
+    ext = infer_file_extension(url) or ""
     return f"{name}{ext}"
 
 
@@ -84,5 +102,11 @@ class ManagedChat:
     ) -> None:
         posts = sorted(posts, key=lambda post: post.posted_at)
         for post in posts:
-            self.publish_post(post)
+            try:
+                self.publish_post(post)
+            except Exception:
+                logger.exception(
+                    "some error occurred while publishing post {}", post.id
+                )
+                raise
             sleep(delay)
